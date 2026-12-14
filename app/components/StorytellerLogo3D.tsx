@@ -32,9 +32,11 @@ const STAR_COLOR = "#ffd98a";
 
 type Props = {
   className?: string;
+  /** What a screen reader says, e.g. "Writing your story". */
+  label?: string;
 };
 
-export default function StorytellerLogo3D({ className }: Props) {
+export default function StorytellerLogo3D({ className, label = "Storyteller logo" }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const [fallback, setFallback] = useState(false);
 
@@ -234,7 +236,7 @@ export default function StorytellerLogo3D({ className }: Props) {
   }, []);
 
   return (
-    <div ref={mountRef} role="img" aria-label="Storyteller logo" className={`relative aspect-square ${className ?? ""}`}>
+    <div ref={mountRef} role="img" aria-label={label} className={`relative aspect-square ${className ?? ""}`}>
       {fallback && (
         // No WebGL: show the flat logo, inverted so it reads on the dark page.
         // eslint-disable-next-line @next/next/no-img-element

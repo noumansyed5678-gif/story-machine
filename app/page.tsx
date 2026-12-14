@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import StoryMachineAnimation from "./components/StoryMachineAnimation";
 import StorytellerLogo3D from "./components/StorytellerLogo3D";
 import { useReadAloud } from "./components/useReadAloud";
 
@@ -225,7 +224,7 @@ export default function Home() {
         <section ref={storyRef} aria-live="polite" className="scroll-mt-6">
           {writing && !story && (
             <div className="mt-10 flex flex-col items-center gap-2 text-mist">
-              <StoryMachineAnimation className="max-w-56" label="Writing your story" />
+              <StorytellerLogo3D className="w-56" label="Writing your story" />
               <p className="text-lg">{WAITING_LINES[waitingLine]}</p>
             </div>
           )}
