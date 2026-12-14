@@ -79,6 +79,7 @@ export default function Home() {
   async function writeStory() {
     if (!hasSpark || writing) return;
     voice.stop();
+    if (autoRead) voice.prime(); // lets the online voice play once the story is ready
     setStory("");
     setError("");
     setWaitingLine(0);
@@ -108,7 +109,7 @@ export default function Home() {
       }
       if (!text.trim()) throw new Error(t.errors.empty ?? "The story came back empty. Please try again.");
       setStatus("done");
-      if (autoRead && voice.hasVoice) voice.speak(text);
+      if (autoRead && voice.supported) voice.speak(text);
     } catch (e) {
       setError(e instanceof Error && e.message !== "network error" ? e.message : t.lost);
       setStatus("error");
@@ -225,7 +226,7 @@ export default function Home() {
             </button>
           </div>
 
-          {voice.hasVoice && (
+          {voice.supported && (
             <label className="mt-5 flex cursor-pointer items-center gap-3 text-mist">
               <input
                 type="checkbox"
@@ -236,7 +237,6 @@ export default function Home() {
               {t.autoRead}
             </label>
           )}
-          {voice.supported && !voice.hasVoice && <p className="mt-5 text-sm text-mist/70">{t.noVoice}</p>}
         </form>
 
         <section ref={storyRef} aria-live="polite" className="scroll-mt-6">
@@ -259,7 +259,7 @@ export default function Home() {
           {story && (
             <article className="mt-10 rounded-3xl bg-moon px-6 py-8 text-night shadow-2xl shadow-black/40 sm:px-10 sm:py-10">
               <h2 className="mb-6 text-center font-serif text-3xl font-semibold leading-tight">{title}</h2>
-              {status === "done" && voice.hasVoice && (
+              {status === "done" && voice.supported && (
                 <div className="-mt-2 mb-6 flex flex-wrap justify-center gap-2 font-sans text-base">
                   {voice.state === "idle" && (
                     <button
@@ -268,6 +268,11 @@ export default function Home() {
                     >
                       {t.readIt}
                     </button>
+                  )}
+                  {voice.state === "loading" && (
+                    <span className="rounded-full bg-night/80 px-5 py-2 font-semibold text-moon" role="status">
+                      {t.voiceLoading}
+                    </span>
                   )}
                   {voice.state === "speaking" && (
                     <button
@@ -292,6 +297,11 @@ export default function Home() {
                     >
                       {t.stop}
                     </button>
+                  )}
+                  {voice.error && voice.state === "idle" && (
+                    <p className="w-full text-center text-sm text-rose-800" role="alert">
+                      {t.voiceErrors[voice.error] ?? t.voiceErrors.voice_failed}
+                    </p>
                   )}
                 </div>
               )}
