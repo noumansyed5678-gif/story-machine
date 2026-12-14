@@ -45,32 +45,37 @@ type Spark = {
   place?: unknown;
   mood?: unknown;
   firstLine?: unknown;
+  lang?: unknown;
 };
+
+// Extra instruction when the reader picks Arabic.
+const ARABIC_INSTRUCTION = `Language: write the whole story, title included, in simple Modern Standard Arabic (فصحى بسيطة) that a young child understands when it is read aloud. Add diacritics (تشكيل) only where a word could be misread. Give new characters Arabic names. Keep every other rule: the shape, the length (about 350 to 450 words), the title on its own first line, and the soft goodnight at the end. The first line is only the title itself: never write a label such as «عنوان القصة:» before it.`;
 
 function clean(value: unknown): string {
   if (typeof value !== "string") return "";
   return value.replace(/\s+/g, " ").trim().slice(0, MAX_FIELD_LENGTH);
 }
 
-function errorResponse(message: string, status: number) {
-  return Response.json({ error: message }, { status });
+// Every error carries a short code, so the page can show it in the reader's language.
+function errorResponse(code: string, message: string, status: number) {
+  return Response.json({ error: message, code }, { status });
 }
 
 // Turns an API error into a message a reader can act on.
 function friendlyError(error: unknown) {
   if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-    return errorResponse("The story machine's key didn't work. Check OPENROUTER_API_KEY.", 500);
+    return errorResponse("bad_key", "The story machine's key didn't work. Check OPENROUTER_API_KEY.", 500);
   }
   if (error instanceof Anthropic.APIError && error.status === 402) {
-    return errorResponse("The story machine is out of credit. Add credit at openrouter.ai.", 500);
+    return errorResponse("no_credit", "The story machine is out of credit. Add credit at openrouter.ai.", 500);
   }
   if (error instanceof Anthropic.RateLimitError) {
-    return errorResponse("The story machine is catching its breath. Try again in a minute.", 429);
+    return errorResponse("rate_limit", "The story machine is catching its breath. Try again in a minute.", 429);
   }
   if (error instanceof Anthropic.APIError && (error.status === 529 || error.status === 503)) {
-    return errorResponse("The story machine is very busy right now. Please try again in a minute.", 503);
+    return errorResponse("busy", "The story machine is very busy right now. Please try again in a minute.", 503);
   }
-  return errorResponse("The story machine got stuck. Please try again.", 502);
+  return errorResponse("stuck", "The story machine got stuck. Please try again.", 502);
 }
 
 export async function POST(request: Request) {
@@ -78,7 +83,7 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("That spark didn't arrive. Please try again.", 400);
+    return errorResponse("bad_request", "That spark didn't arrive. Please try again.", 400);
   }
 
   const character = clean(body.character);
@@ -87,12 +92,15 @@ export async function POST(request: Request) {
   const firstLine = clean(body.firstLine);
 
   if (!character && !place && !mood && !firstLine) {
-    return errorResponse("Give the machine at least one spark.", 400);
+    return errorResponse("no_spark", "Give the machine at least one spark.", 400);
   }
+
+  const arabic = body.lang === "ar";
 
   const apiKey = process.env.OPENROUTER_API_KEY;
   if (!apiKey) {
     return errorResponse(
+      "no_key",
       "The story machine has no key yet. Add OPENROUTER_API_KEY to .env.local and restart the server.",
       500,
     );
@@ -105,7 +113,10 @@ export async function POST(request: Request) {
     firstLine && `First line: ${firstLine}`,
   ].filter(Boolean);
 
-  const input = `Here is tonight's spark:\n${sparkLines.join("\n")}\n\nWrite the bedtime story.`;
+  const input =
+    `Here is tonight's spark:\n${sparkLines.join("\n")}\n\n` +
+    (arabic ? `${ARABIC_INSTRUCTION}\n\n` : "") +
+    "Write the bedtime story.";
 
   // OpenRouter takes its key as a bearer token, not Anthropic's x-api-key header.
   const client = new Anthropic({ baseURL: OPENROUTER_BASE_URL, apiKey: null, authToken: apiKey });
@@ -139,12 +150,9 @@ export async function POST(request: Request) {
   if (!firstText) {
     const final = await stream.finalMessage().catch(() => null);
     console.error(`Story came back empty (stop_reason: ${final?.stop_reason})`);
-    return errorResponse(
-      final?.stop_reason === "refusal"
-        ? "The story machine couldn't write a story from that spark. Try a different one."
-        : "The story came back empty. Please try again.",
-      422,
-    );
+    return final?.stop_reason === "refusal"
+      ? errorResponse("refusal", "The story machine couldn't write a story from that spark. Try a different one.", 422)
+      : errorResponse("empty", "The story came back empty. Please try again.", 422);
   }
 
   const encoder = new TextEncoder();

@@ -19,6 +19,14 @@ body {
   font-family: var(--font-ui), system-ui, sans-serif;
 }
 
+/* Arabic: Arabic fonts first, so Arabic letters never fall back to a plain system font. */
+html:lang(ar) body {
+  font-family: var(--font-ui-ar), var(--font-ui), system-ui, sans-serif;
+}
+html:lang(ar) .font-serif {
+  font-family: var(--font-story-ar), var(--font-story), serif;
+}
+
 /* A field of tiny stars, drawn with gradients so no images are needed. */
 .stars {
   position: fixed;

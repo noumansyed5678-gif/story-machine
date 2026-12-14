@@ -1,64 +1,78 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import StorytellerLogo3D from "./components/StorytellerLogo3D";
 import { useReadAloud } from "./components/useReadAloud";
-
-type Spark = {
-  character: string;
-  place: string;
-  mood: string;
-  firstLine: string;
-};
+import { MOODS, TEXT, type Lang, type Spark } from "./i18n";
 
 const EMPTY: Spark = { character: "", place: "", mood: "", firstLine: "" };
 
-const MOODS = ["Cozy", "Silly", "Brave", "Dreamy", "Curious", "Calm"];
-
-const SURPRISES: Spark[] = [
-  { character: "a hedgehog who collects buttons", place: "a lighthouse", mood: "Cozy", firstLine: "" },
-  { character: "a very small dragon", place: "a bakery after closing time", mood: "Silly", firstLine: "" },
-  { character: "a girl named Amara", place: "the bottom of the sea", mood: "Curious", firstLine: "" },
-  { character: "a sleepy cloud", place: "", mood: "Dreamy", firstLine: "The cloud was too tired to rain." },
-  { character: "a robot who is scared of the dark", place: "a space station", mood: "Brave", firstLine: "" },
-  { character: "", place: "a treehouse in the snow", mood: "Calm", firstLine: "Nobody knew the owl could sing." },
-];
-
-const WAITING_LINES = [
-  "Gathering stardust…",
-  "Fluffing the pillows…",
-  "Asking the moon for ideas…",
-  "Tiptoeing past sleeping words…",
-];
-
 type Status = "idle" | "writing" | "done" | "error";
 
+// The reader's language, remembered between visits.
+const LANG_KEY = "story-machine-lang";
+const LANG_EVENT = "story-machine-lang";
+function subscribeLang(onChange: () => void) {
+  window.addEventListener(LANG_EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(LANG_EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
+}
+function readLang(): Lang {
+  return localStorage.getItem(LANG_KEY) === "ar" ? "ar" : "en";
+}
+function saveLang(lang: Lang) {
+  localStorage.setItem(LANG_KEY, lang);
+  window.dispatchEvent(new Event(LANG_EVENT));
+}
+
 export default function Home() {
+  const lang = useSyncExternalStore(subscribeLang, readLang, () => "en" as Lang);
+  const t = TEXT[lang];
+
   const [spark, setSpark] = useState<Spark>(EMPTY);
   const [story, setStory] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
   const [waitingLine, setWaitingLine] = useState(0);
   const storyRef = useRef<HTMLDivElement>(null);
-  const voice = useReadAloud();
+  const voice = useReadAloud(lang);
   const [autoRead, setAutoRead] = useState(true);
 
   const hasSpark = Object.values(spark).some((v) => v.trim() !== "");
   const writing = status === "writing";
 
+  // Arabic reads right to left: flip the whole page.
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+    document.title = t.title;
+  }, [lang, t.title]);
+
   // Rotate the "please wait" lines until the first words arrive.
   useEffect(() => {
     if (!writing || story) return;
-    const id = setInterval(() => setWaitingLine((n) => (n + 1) % WAITING_LINES.length), 1800);
+    const id = setInterval(() => setWaitingLine((n) => (n + 1) % t.waiting.length), 1800);
     return () => clearInterval(id);
-  }, [writing, story]);
+  }, [writing, story, t.waiting.length]);
+
+  function switchLanguage() {
+    voice.stop();
+    setSpark(EMPTY);
+    setStory("");
+    setError("");
+    setStatus("idle");
+    saveLang(lang === "en" ? "ar" : "en");
+  }
 
   function update(field: keyof Spark, value: string) {
     setSpark((s) => ({ ...s, [field]: value }));
   }
 
   function surprise() {
-    const options = SURPRISES.filter((s) => s.character !== spark.character);
+    const options = t.surprises.filter((s) => s.character !== spark.character);
     setSpark(options[Math.floor(Math.random() * options.length)]);
   }
 
@@ -75,12 +89,12 @@ export default function Home() {
       const res = await fetch("/api/story", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(spark),
+        body: JSON.stringify({ ...spark, lang }),
       });
 
       if (!res.ok || !res.body) {
         const data = await res.json().catch(() => null);
-        throw new Error(data?.error ?? "The story machine got stuck. Please try again.");
+        throw new Error(t.errors[data?.code] ?? data?.error ?? t.lost);
       }
 
       const reader = res.body.getReader();
@@ -92,15 +106,11 @@ export default function Home() {
         text += decoder.decode(value, { stream: true });
         setStory(text);
       }
-      if (!text.trim()) throw new Error("The story came back empty. Please try again.");
+      if (!text.trim()) throw new Error(t.errors.empty ?? "The story came back empty. Please try again.");
       setStatus("done");
-      if (autoRead) voice.speak(text);
+      if (autoRead && voice.hasVoice) voice.speak(text);
     } catch (e) {
-      setError(
-        e instanceof Error && e.message !== "network error"
-          ? e.message
-          : "The story got lost on the way. Please try again.",
-      );
+      setError(e instanceof Error && e.message !== "network error" ? e.message : t.lost);
       setStatus("error");
     }
   }
@@ -120,14 +130,23 @@ export default function Home() {
     <>
       <div className="stars" aria-hidden />
       <main className="relative mx-auto w-full max-w-2xl px-5 py-10 sm:py-16">
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={switchLanguage}
+            disabled={writing}
+            aria-label={t.switchLabel}
+            lang={lang === "en" ? "ar" : "en"}
+            className="rounded-full border border-white/20 bg-dusk/60 px-4 py-2 font-semibold backdrop-blur transition hover:border-glow/60 disabled:opacity-40"
+          >
+            🌐 {t.switchTo}
+          </button>
+        </div>
+
         <header className="mb-10 text-center">
           <StorytellerLogo3D className="mx-auto -mb-2 w-64 sm:w-80" />
-          <h1 className="font-serif text-4xl font-semibold tracking-tight sm:text-5xl">
-            The Sleepy Story Machine
-          </h1>
-          <p className="mt-3 text-lg text-mist">
-            Give it a little spark. It writes a bedtime story for you to read aloud.
-          </p>
+          <h1 className="font-serif text-4xl font-semibold tracking-tight sm:text-5xl">{t.title}</h1>
+          <p className="mt-3 text-lg text-mist">{t.tagline}</p>
         </header>
 
         <form
@@ -137,19 +156,19 @@ export default function Home() {
           }}
           className="rounded-3xl border border-white/10 bg-dusk/70 p-6 shadow-2xl shadow-black/30 backdrop-blur sm:p-8"
         >
-          <p className="mb-5 text-mist">Fill in one box or all of them.</p>
+          <p className="mb-5 text-mist">{t.fillIn}</p>
 
           <div className="grid gap-5 sm:grid-cols-2">
             <Field
-              label="Who is it about?"
-              placeholder="a shy little fox"
+              label={t.who}
+              placeholder={t.whoHint}
               value={spark.character}
               onChange={(v) => update("character", v)}
               disabled={writing}
             />
             <Field
-              label="Where does it happen?"
-              placeholder="a garden on the moon"
+              label={t.where}
+              placeholder={t.whereHint}
               value={spark.place}
               onChange={(v) => update("place", v)}
               disabled={writing}
@@ -157,7 +176,7 @@ export default function Home() {
           </div>
 
           <fieldset className="mt-5" disabled={writing}>
-            <legend className="mb-2 font-semibold">What kind of feeling?</legend>
+            <legend className="mb-2 font-semibold">{t.feeling}</legend>
             <div className="flex flex-wrap gap-2">
               {MOODS.map((m) => {
                 const on = spark.mood === m;
@@ -168,12 +187,10 @@ export default function Home() {
                     aria-pressed={on}
                     onClick={() => update("mood", on ? "" : m)}
                     className={`rounded-full border px-4 py-2 transition ${
-                      on
-                        ? "border-glow bg-glow text-night"
-                        : "border-white/20 text-moon hover:border-glow/60"
+                      on ? "border-glow bg-glow text-night" : "border-white/20 text-moon hover:border-glow/60"
                     }`}
                   >
-                    {m}
+                    {t.moods[m]}
                   </button>
                 );
               })}
@@ -182,8 +199,8 @@ export default function Home() {
 
           <div className="mt-5">
             <Field
-              label="A first line (optional)"
-              placeholder="Once, on the quietest night of the year…"
+              label={t.firstLine}
+              placeholder={t.firstLineHint}
               value={spark.firstLine}
               onChange={(v) => update("firstLine", v)}
               disabled={writing}
@@ -196,7 +213,7 @@ export default function Home() {
               disabled={!hasSpark || writing}
               className="flex-1 rounded-2xl bg-glow px-6 py-4 text-lg font-bold text-night shadow-lg shadow-glow/20 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              {writing ? "Writing your story…" : "✨ Tell me a story"}
+              {writing ? t.writingButton : t.tell}
             </button>
             <button
               type="button"
@@ -204,11 +221,11 @@ export default function Home() {
               disabled={writing}
               className="rounded-2xl border border-white/20 px-6 py-4 font-semibold transition hover:border-glow/60 disabled:opacity-40"
             >
-              🎲 Surprise me
+              {t.surprise}
             </button>
           </div>
 
-          {voice.supported && (
+          {voice.hasVoice && (
             <label className="mt-5 flex cursor-pointer items-center gap-3 text-mist">
               <input
                 type="checkbox"
@@ -216,16 +233,17 @@ export default function Home() {
                 onChange={(e) => setAutoRead(e.target.checked)}
                 className="h-5 w-5 accent-glow"
               />
-              🔊 Read each new story aloud when it&apos;s ready
+              {t.autoRead}
             </label>
           )}
+          {voice.supported && !voice.hasVoice && <p className="mt-5 text-sm text-mist/70">{t.noVoice}</p>}
         </form>
 
         <section ref={storyRef} aria-live="polite" className="scroll-mt-6">
           {writing && !story && (
             <div className="mt-10 flex flex-col items-center gap-2 text-mist">
-              <StorytellerLogo3D className="w-56" label="Writing your story" />
-              <p className="text-lg">{WAITING_LINES[waitingLine]}</p>
+              <StorytellerLogo3D className="w-56" label={t.writingLabel} />
+              <p className="text-lg">{t.waiting[waitingLine % t.waiting.length]}</p>
             </div>
           )}
 
@@ -233,24 +251,22 @@ export default function Home() {
             <div className="mt-10 rounded-2xl border border-rose-300/30 bg-rose-950/40 p-5 text-rose-100" role="alert">
               <p>{error}</p>
               <button onClick={writeStory} className="mt-3 font-semibold text-glow underline">
-                Try again
+                {t.tryAgain}
               </button>
             </div>
           )}
 
           {story && (
             <article className="mt-10 rounded-3xl bg-moon px-6 py-8 text-night shadow-2xl shadow-black/40 sm:px-10 sm:py-10">
-              <h2 className="mb-6 text-center font-serif text-3xl font-semibold leading-tight">
-                {title}
-              </h2>
-              {status === "done" && voice.supported && (
+              <h2 className="mb-6 text-center font-serif text-3xl font-semibold leading-tight">{title}</h2>
+              {status === "done" && voice.hasVoice && (
                 <div className="-mt-2 mb-6 flex flex-wrap justify-center gap-2 font-sans text-base">
                   {voice.state === "idle" && (
                     <button
                       onClick={() => voice.speak(story)}
                       className="rounded-full bg-night px-5 py-2 font-semibold text-moon transition hover:bg-dusk"
                     >
-                      🔊 Read it to me
+                      {t.readIt}
                     </button>
                   )}
                   {voice.state === "speaking" && (
@@ -258,7 +274,7 @@ export default function Home() {
                       onClick={voice.pause}
                       className="rounded-full bg-night px-5 py-2 font-semibold text-moon transition hover:bg-dusk"
                     >
-                      ⏸ Pause
+                      {t.pause}
                     </button>
                   )}
                   {voice.state === "paused" && (
@@ -266,7 +282,7 @@ export default function Home() {
                       onClick={voice.resume}
                       className="rounded-full bg-night px-5 py-2 font-semibold text-moon transition hover:bg-dusk"
                     >
-                      ▶ Keep reading
+                      {t.resume}
                     </button>
                   )}
                   {voice.state !== "idle" && (
@@ -274,12 +290,14 @@ export default function Home() {
                       onClick={voice.stop}
                       className="rounded-full border border-night/30 px-5 py-2 font-semibold transition hover:border-night"
                     >
-                      ⏹ Stop
+                      {t.stop}
                     </button>
                   )}
                 </div>
               )}
-              <div className={`space-y-5 font-serif text-xl leading-relaxed ${writing ? "cursor" : ""}`}>
+              <div
+                className={`space-y-5 font-serif text-xl ${lang === "ar" ? "leading-loose" : "leading-relaxed"} ${writing ? "cursor" : ""}`}
+              >
                 {paragraphs.map((p, i) => (
                   <p key={i}>{p}</p>
                 ))}
@@ -298,13 +316,13 @@ export default function Home() {
                 onClick={writeStory}
                 className="flex-1 rounded-2xl bg-glow px-6 py-4 font-bold text-night transition hover:brightness-105"
               >
-                Another story, same spark
+                {t.another}
               </button>
               <button
                 onClick={startOver}
                 className="flex-1 rounded-2xl border border-white/20 px-6 py-4 font-semibold transition hover:border-glow/60"
               >
-                New spark
+                {t.newSpark}
               </button>
             </div>
           )}
@@ -327,6 +345,7 @@ function Field(props: {
       <input
         type="text"
         maxLength={200}
+        dir="auto"
         value={props.value}
         placeholder={props.placeholder}
         onChange={(e) => props.onChange(e.target.value)}
