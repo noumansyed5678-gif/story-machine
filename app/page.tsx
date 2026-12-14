@@ -1,69 +1,284 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import StoryMachineAnimation from "./components/StoryMachineAnimation";
+
+type Spark = {
+  character: string;
+  place: string;
+  mood: string;
+  firstLine: string;
+};
+
+const EMPTY: Spark = { character: "", place: "", mood: "", firstLine: "" };
+
+const MOODS = ["Cozy", "Silly", "Brave", "Dreamy", "Curious", "Calm"];
+
+const SURPRISES: Spark[] = [
+  { character: "a hedgehog who collects buttons", place: "a lighthouse", mood: "Cozy", firstLine: "" },
+  { character: "a very small dragon", place: "a bakery after closing time", mood: "Silly", firstLine: "" },
+  { character: "a girl named Amara", place: "the bottom of the sea", mood: "Curious", firstLine: "" },
+  { character: "a sleepy cloud", place: "", mood: "Dreamy", firstLine: "The cloud was too tired to rain." },
+  { character: "a robot who is scared of the dark", place: "a space station", mood: "Brave", firstLine: "" },
+  { character: "", place: "a treehouse in the snow", mood: "Calm", firstLine: "Nobody knew the owl could sing." },
+];
+
+const WAITING_LINES = [
+  "Gathering stardust…",
+  "Fluffing the pillows…",
+  "Asking the moon for ideas…",
+  "Tiptoeing past sleeping words…",
+];
+
+type Status = "idle" | "writing" | "done" | "error";
 
 export default function Home() {
+  const [spark, setSpark] = useState<Spark>(EMPTY);
+  const [story, setStory] = useState("");
+  const [status, setStatus] = useState<Status>("idle");
+  const [error, setError] = useState("");
+  const [waitingLine, setWaitingLine] = useState(0);
+  const storyRef = useRef<HTMLDivElement>(null);
+
+  const hasSpark = Object.values(spark).some((v) => v.trim() !== "");
+  const writing = status === "writing";
+
+  // Rotate the "please wait" lines until the first words arrive.
+  useEffect(() => {
+    if (!writing || story) return;
+    const id = setInterval(() => setWaitingLine((n) => (n + 1) % WAITING_LINES.length), 1800);
+    return () => clearInterval(id);
+  }, [writing, story]);
+
+  function update(field: keyof Spark, value: string) {
+    setSpark((s) => ({ ...s, [field]: value }));
+  }
+
+  function surprise() {
+    const options = SURPRISES.filter((s) => s.character !== spark.character);
+    setSpark(options[Math.floor(Math.random() * options.length)]);
+  }
+
+  async function writeStory() {
+    if (!hasSpark || writing) return;
+    setStory("");
+    setError("");
+    setWaitingLine(0);
+    setStatus("writing");
+    setTimeout(() => storyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+
+    try {
+      const res = await fetch("/api/story", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(spark),
+      });
+
+      if (!res.ok || !res.body) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error ?? "The story machine got stuck. Please try again.");
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        setStory(text);
+      }
+      if (!text.trim()) throw new Error("The story came back empty. Please try again.");
+      setStatus("done");
+    } catch (e) {
+      setError(
+        e instanceof Error && e.message !== "network error"
+          ? e.message
+          : "The story got lost on the way. Please try again.",
+      );
+      setStatus("error");
+    }
+  }
+
+  function startOver() {
+    setSpark(EMPTY);
+    setStory("");
+    setError("");
+    setStatus("idle");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  const [title, ...paragraphs] = story.trim().split(/\n\s*\n/);
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
+    <>
+      <div className="stars" aria-hidden />
+      <main className="relative mx-auto w-full max-w-2xl px-5 py-10 sm:py-16">
+        <header className="mb-10 text-center">
+          <StoryMachineAnimation className="mx-auto mb-2 max-w-72" label="The Story Machine" />
+          <h1 className="font-serif text-4xl font-semibold tracking-tight sm:text-5xl">
+            The Sleepy Story Machine
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+          <p className="mt-3 text-lg text-mist">
+            Give it a little spark. It writes a bedtime story for you to read aloud.
           </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+        </header>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            writeStory();
+          }}
+          className="rounded-3xl border border-white/10 bg-dusk/70 p-6 shadow-2xl shadow-black/30 backdrop-blur sm:p-8"
+        >
+          <p className="mb-5 text-mist">Fill in one box or all of them.</p>
+
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field
+              label="Who is it about?"
+              placeholder="a shy little fox"
+              value={spark.character}
+              onChange={(v) => update("character", v)}
+              disabled={writing}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+            <Field
+              label="Where does it happen?"
+              placeholder="a garden on the moon"
+              value={spark.place}
+              onChange={(v) => update("place", v)}
+              disabled={writing}
+            />
+          </div>
+
+          <fieldset className="mt-5" disabled={writing}>
+            <legend className="mb-2 font-semibold">What kind of feeling?</legend>
+            <div className="flex flex-wrap gap-2">
+              {MOODS.map((m) => {
+                const on = spark.mood === m;
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => update("mood", on ? "" : m)}
+                    className={`rounded-full border px-4 py-2 transition ${
+                      on
+                        ? "border-glow bg-glow text-night"
+                        : "border-white/20 text-moon hover:border-glow/60"
+                    }`}
+                  >
+                    {m}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <div className="mt-5">
+            <Field
+              label="A first line (optional)"
+              placeholder="Once, on the quietest night of the year…"
+              value={spark.firstLine}
+              onChange={(v) => update("firstLine", v)}
+              disabled={writing}
+            />
+          </div>
+
+          <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+            <button
+              type="submit"
+              disabled={!hasSpark || writing}
+              className="flex-1 rounded-2xl bg-glow px-6 py-4 text-lg font-bold text-night shadow-lg shadow-glow/20 transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {writing ? "Writing your story…" : "✨ Tell me a story"}
+            </button>
+            <button
+              type="button"
+              onClick={surprise}
+              disabled={writing}
+              className="rounded-2xl border border-white/20 px-6 py-4 font-semibold transition hover:border-glow/60 disabled:opacity-40"
+            >
+              🎲 Surprise me
+            </button>
+          </div>
+        </form>
+
+        <section ref={storyRef} aria-live="polite" className="scroll-mt-6">
+          {writing && !story && (
+            <div className="mt-10 flex flex-col items-center gap-2 text-mist">
+              <StoryMachineAnimation className="max-w-56" label="Writing your story" />
+              <p className="text-lg">{WAITING_LINES[waitingLine]}</p>
+            </div>
+          )}
+
+          {status === "error" && (
+            <div className="mt-10 rounded-2xl border border-rose-300/30 bg-rose-950/40 p-5 text-rose-100" role="alert">
+              <p>{error}</p>
+              <button onClick={writeStory} className="mt-3 font-semibold text-glow underline">
+                Try again
+              </button>
+            </div>
+          )}
+
+          {story && (
+            <article className="mt-10 rounded-3xl bg-moon px-6 py-8 text-night shadow-2xl shadow-black/40 sm:px-10 sm:py-10">
+              <h2 className="mb-6 text-center font-serif text-3xl font-semibold leading-tight">
+                {title}
+              </h2>
+              <div className={`space-y-5 font-serif text-xl leading-relaxed ${writing ? "cursor" : ""}`}>
+                {paragraphs.map((p, i) => (
+                  <p key={i}>{p}</p>
+                ))}
+              </div>
+              {status === "done" && (
+                <p className="mt-8 text-center text-2xl" aria-hidden>
+                  💤
+                </p>
+              )}
+            </article>
+          )}
+
+          {status === "done" && (
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+              <button
+                onClick={writeStory}
+                className="flex-1 rounded-2xl bg-glow px-6 py-4 font-bold text-night transition hover:brightness-105"
+              >
+                Another story, same spark
+              </button>
+              <button
+                onClick={startOver}
+                className="flex-1 rounded-2xl border border-white/20 px-6 py-4 font-semibold transition hover:border-glow/60"
+              >
+                New spark
+              </button>
+            </div>
+          )}
+        </section>
       </main>
-    </div>
+    </>
+  );
+}
+
+function Field(props: {
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled: boolean;
+}) {
+  return (
+    <label className="block">
+      <span className="mb-2 block font-semibold">{props.label}</span>
+      <input
+        type="text"
+        maxLength={200}
+        value={props.value}
+        placeholder={props.placeholder}
+        onChange={(e) => props.onChange(e.target.value)}
+        disabled={props.disabled}
+        className="w-full rounded-xl border border-white/15 bg-night/60 px-4 py-3 text-moon placeholder:text-mist/50 outline-none transition focus:border-glow disabled:opacity-60"
+      />
+    </label>
   );
 }
