@@ -1,7 +1,10 @@
-import { GoogleGenAI } from "@google/genai";
+import Anthropic from "@anthropic-ai/sdk";
 
-// The free Gemini model that writes the stories.
-const MODEL = "gemini-4-hydrogen";
+// The Claude model that writes the stories: fast and very cheap
+// (about 0.05¢ per bedtime story). It's reached through OpenRouter,
+// which speaks Anthropic's Messages API at this address.
+const MODEL = "anthropic/claude-haiku-5.5";
+const OPENROUTER_BASE_URL = "https://openrouter.ai/api";
 
 // Longest text we accept in any one spark field.
 const MAX_FIELD_LENGTH = 200;
@@ -53,6 +56,23 @@ function errorResponse(message: string, status: number) {
   return Response.json({ error: message }, { status });
 }
 
+// Turns an API error into a message a reader can act on.
+function friendlyError(error: unknown) {
+  if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
+    return errorResponse("The story machine's key didn't work. Check OPENROUTER_API_KEY.", 500);
+  }
+  if (error instanceof Anthropic.APIError && error.status === 402) {
+    return errorResponse("The story machine is out of credit. Add credit at openrouter.ai.", 500);
+  }
+  if (error instanceof Anthropic.RateLimitError) {
+    return errorResponse("The story machine is catching its breath. Try again in a minute.", 429);
+  }
+  if (error instanceof Anthropic.APIError && (error.status === 529 || error.status === 503)) {
+    return errorResponse("The story machine is very busy right now. Please try again in a minute.", 503);
+  }
+  return errorResponse("The story machine got stuck. Please try again.", 502);
+}
+
 export async function POST(request: Request) {
   let body: Spark;
   try {
@@ -70,9 +90,10 @@ export async function POST(request: Request) {
     return errorResponse("Give the machine at least one spark.", 400);
   }
 
-  if (!process.env.GEMINI_API_KEY) {
+  const apiKey = process.env.OPENROUTER_API_KEY;
+  if (!apiKey) {
     return errorResponse(
-      "The story machine has no key yet. Add GEMINI_API_KEY to .env.local and restart the server.",
+      "The story machine has no key yet. Add OPENROUTER_API_KEY to .env.local and restart the server.",
       500,
     );
   }
@@ -86,53 +107,66 @@ export async function POST(request: Request) {
 
   const input = `Here is tonight's spark:\n${sparkLines.join("\n")}\n\nWrite the bedtime story.`;
 
-  // The SDK reads GEMINI_API_KEY from the environment.
-  const ai = new GoogleGenAI({});
+  // OpenRouter takes its key as a bearer token, not Anthropic's x-api-key header.
+  const client = new Anthropic({ baseURL: OPENROUTER_BASE_URL, apiKey: null, authToken: apiKey });
 
-  let stream;
+  const stream = client.messages.stream({
+    model: MODEL,
+    max_tokens: 16000,
+    // A short, gentle story doesn't need deep thinking: low effort keeps it quick.
+    output_config: { effort: "low" },
+    system: SYSTEM_INSTRUCTION,
+    messages: [{ role: "user", content: input }],
+  });
+
+  // Wait for the first words before answering, so errors (bad key, no credit,
+  // busy) reach the reader as a clear message instead of a broken story.
+  const events = stream[Symbol.asyncIterator]();
+  let firstText = "";
   try {
-    stream = await ai.interactions.create({
-      model: MODEL,
-      input,
-      system_instruction: SYSTEM_INSTRUCTION,
-      generation_config: { thinking_level: "low", max_output_tokens: 4000 },
-      store: false,
-      stream: true,
-    });
+    for (let next = await events.next(); !next.done; next = await events.next()) {
+      const event = next.value;
+      if (event.type === "content_block_delta" && event.delta.type === "text_delta" && event.delta.text) {
+        firstText = event.delta.text;
+        break;
+      }
+    }
   } catch (error) {
-    console.error("Story request failed:", error);
-    const status = (error as { status?: number }).status;
-    if (status === 429) {
-      return errorResponse(
-        "The story machine is catching its breath (the free plan has a limit). Try again in a minute.",
-        429,
-      );
-    }
-    if (status === 400 || status === 401 || status === 403) {
-      return errorResponse(
-        "The story machine's key didn't work. Check GEMINI_API_KEY in .env.local.",
-        500,
-      );
-    }
-    return errorResponse("The story machine got stuck. Please try again.", 502);
+    console.error(`Story request failed: ${(error as Error).message}`);
+    return friendlyError(error);
+  }
+
+  if (!firstText) {
+    const final = await stream.finalMessage().catch(() => null);
+    console.error(`Story came back empty (stop_reason: ${final?.stop_reason})`);
+    return errorResponse(
+      final?.stop_reason === "refusal"
+        ? "The story machine couldn't write a story from that spark. Try a different one."
+        : "The story came back empty. Please try again.",
+      422,
+    );
   }
 
   const encoder = new TextEncoder();
   const body$ = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        for await (const event of stream) {
-          if (event.event_type === "step.delta" && event.delta.type === "text") {
+        controller.enqueue(encoder.encode(firstText));
+        for (let next = await events.next(); !next.done; next = await events.next()) {
+          const event = next.value;
+          if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
             controller.enqueue(encoder.encode(event.delta.text));
-          } else if (event.event_type === "error") {
-            throw new Error("Gemini sent an error event");
           }
         }
         controller.close();
       } catch (error) {
-        console.error("Story stream failed:", error);
+        console.error(`Story stream failed: ${(error as Error).message}`);
         controller.error(error);
       }
+    },
+    cancel() {
+      // The reader left: stop generating.
+      stream.abort();
     },
   });
 
