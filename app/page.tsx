@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import StoryMachineAnimation from "./components/StoryMachineAnimation";
+import StorytellerLogo3D from "./components/StorytellerLogo3D";
 
 type Spark = {
   character: string;
@@ -115,7 +116,7 @@ export default function Home() {
       <div className="stars" aria-hidden />
       <main className="relative mx-auto w-full max-w-2xl px-5 py-10 sm:py-16">
         <header className="mb-10 text-center">
-          <StoryMachineAnimation className="mx-auto mb-2 max-w-72" label="The Story Machine" />
+          <StorytellerLogo3D className="mx-auto -mb-2 w-64 sm:w-80" />
           <h1 className="font-serif text-4xl font-semibold tracking-tight sm:text-5xl">
             The Sleepy Story Machine
           </h1>
