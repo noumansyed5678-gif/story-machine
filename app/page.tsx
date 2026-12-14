@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import StoryMachineAnimation from "./components/StoryMachineAnimation";
 import StorytellerLogo3D from "./components/StorytellerLogo3D";
+import { useReadAloud } from "./components/useReadAloud";
 
 type Spark = {
   character: string;
@@ -40,6 +41,8 @@ export default function Home() {
   const [error, setError] = useState("");
   const [waitingLine, setWaitingLine] = useState(0);
   const storyRef = useRef<HTMLDivElement>(null);
+  const voice = useReadAloud();
+  const [autoRead, setAutoRead] = useState(true);
 
   const hasSpark = Object.values(spark).some((v) => v.trim() !== "");
   const writing = status === "writing";
@@ -62,6 +65,7 @@ export default function Home() {
 
   async function writeStory() {
     if (!hasSpark || writing) return;
+    voice.stop();
     setStory("");
     setError("");
     setWaitingLine(0);
@@ -91,6 +95,7 @@ export default function Home() {
       }
       if (!text.trim()) throw new Error("The story came back empty. Please try again.");
       setStatus("done");
+      if (autoRead) voice.speak(text);
     } catch (e) {
       setError(
         e instanceof Error && e.message !== "network error"
@@ -102,6 +107,7 @@ export default function Home() {
   }
 
   function startOver() {
+    voice.stop();
     setSpark(EMPTY);
     setStory("");
     setError("");
@@ -202,6 +208,18 @@ export default function Home() {
               🎲 Surprise me
             </button>
           </div>
+
+          {voice.supported && (
+            <label className="mt-5 flex cursor-pointer items-center gap-3 text-mist">
+              <input
+                type="checkbox"
+                checked={autoRead}
+                onChange={(e) => setAutoRead(e.target.checked)}
+                className="h-5 w-5 accent-glow"
+              />
+              🔊 Read each new story aloud when it&apos;s ready
+            </label>
+          )}
         </form>
 
         <section ref={storyRef} aria-live="polite" className="scroll-mt-6">
@@ -226,6 +244,42 @@ export default function Home() {
               <h2 className="mb-6 text-center font-serif text-3xl font-semibold leading-tight">
                 {title}
               </h2>
+              {status === "done" && voice.supported && (
+                <div className="-mt-2 mb-6 flex flex-wrap justify-center gap-2 font-sans text-base">
+                  {voice.state === "idle" && (
+                    <button
+                      onClick={() => voice.speak(story)}
+                      className="rounded-full bg-night px-5 py-2 font-semibold text-moon transition hover:bg-dusk"
+                    >
+                      🔊 Read it to me
+                    </button>
+                  )}
+                  {voice.state === "speaking" && (
+                    <button
+                      onClick={voice.pause}
+                      className="rounded-full bg-night px-5 py-2 font-semibold text-moon transition hover:bg-dusk"
+                    >
+                      ⏸ Pause
+                    </button>
+                  )}
+                  {voice.state === "paused" && (
+                    <button
+                      onClick={voice.resume}
+                      className="rounded-full bg-night px-5 py-2 font-semibold text-moon transition hover:bg-dusk"
+                    >
+                      ▶ Keep reading
+                    </button>
+                  )}
+                  {voice.state !== "idle" && (
+                    <button
+                      onClick={voice.stop}
+                      className="rounded-full border border-night/30 px-5 py-2 font-semibold transition hover:border-night"
+                    >
+                      ⏹ Stop
+                    </button>
+                  )}
+                </div>
+              )}
               <div className={`space-y-5 font-serif text-xl leading-relaxed ${writing ? "cursor" : ""}`}>
                 {paragraphs.map((p, i) => (
                   <p key={i}>{p}</p>
